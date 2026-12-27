@@ -949,6 +949,59 @@ class SnippetClientV2Test(unittest.TestCase):
       'mobly.controllers.android_device_lib.snippet_client_v2.'
       'utils.start_standing_subprocess'
   )
+  def test_start_server_crash_before_start_line_includes_output(
+      self, mock_start_standing_subprocess
+  ):
+    """Tests that a crash before SNIPPET START reports the server output."""
+    self._make_client()
+    self._mock_server_process_starting_response(
+        mock_start_standing_subprocess,
+        resp_lines=[
+            b'java.lang.RuntimeException: Unable to create application\n',
+            b'INSTRUMENTATION_RESULT: shortMsg=Process crashed.\n',
+        ],
+    )
+    with self.assertRaises(errors.ServerStartProtocolError) as context:
+      self.client.start_server()
+
+    message = str(context.exception)
+    self.assertIn('INSTRUMENTATION_RESULT: shortMsg=Process crashed.', message)
+    self.assertIn(
+        'java.lang.RuntimeException: Unable to create application', message
+    )
+
+  @mock.patch(
+      'mobly.controllers.android_device_lib.snippet_client_v2.'
+      'utils.start_standing_subprocess'
+  )
+  def test_start_server_unexpected_eof_includes_output(
+      self, mock_start_standing_subprocess
+  ):
+    """Tests that an unexpected EOF reports the server output."""
+    self._make_client()
+    self._mock_server_process_starting_response(
+        mock_start_standing_subprocess,
+        resp_lines=[
+            b'INSTRUMENTATION_STATUS: Error=Unable to find instrumentation\n',
+            b'',  # readline uses '' to mark EOF
+        ],
+    )
+    with self.assertRaises(errors.ServerStartError) as context:
+      self.client.start_server()
+
+    message = str(context.exception)
+    self.assertIn(
+        'Unexpected EOF when waiting for server to start.',
+        message.splitlines()[0],
+    )
+    self.assertIn(
+        'INSTRUMENTATION_STATUS: Error=Unable to find instrumentation', message
+    )
+
+  @mock.patch(
+      'mobly.controllers.android_device_lib.snippet_client_v2.'
+      'utils.start_standing_subprocess'
+  )
   def test_start_server_no_valid_line(self, mock_start_standing_subprocess):
     """Tests that starting server process reports unknown protocol message."""
     self._make_client()

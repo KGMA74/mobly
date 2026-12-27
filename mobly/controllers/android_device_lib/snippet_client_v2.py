@@ -38,9 +38,7 @@ _LAUNCH_CMD = (
     f' {{snippet_package}}/{_INSTRUMENTATION_RUNNER_PACKAGE}'
 )
 
-_SNIPPET_SERVER_START_ERROR_DEBUG_TIP = """
-Invalid instrumentation result log received during snippet server start:
-{instrumentation_result}
+_SNIPPET_SERVER_START_ERROR_DEBUG_TIP = """{error}
 
 For debugging, please check the following:
 1. Check the server process stdout attached below.
@@ -337,17 +335,47 @@ class SnippetClientV2(client_base.ClientBase):
     line = self._read_protocol_line()
     match = re.match('^SNIPPET START, PROTOCOL ([0-9]+) ([0-9]+)$', line)
     if not match or int(match.group(1)) != _PROTOCOL_MAJOR_VERSION:
-      raise errors.ServerStartProtocolError(self._device, line)
+      raise self._make_start_protocol_error(line)
 
     line = self._read_protocol_line()
     match = re.match('^SNIPPET SERVING, PORT ([0-9]+)$', line)
     if not match:
-      message = _SNIPPET_SERVER_START_ERROR_DEBUG_TIP.format(
-          instrumentation_result=line,
-          server_start_stdout='\n'.join(self._server_start_stdout),
-      )
-      raise errors.ServerStartProtocolError(self._device, message)
+      raise self._make_start_protocol_error(line)
     self.device_port = int(match.group(1))
+
+  def _make_start_protocol_error(self, line):
+    """Creates the error for an unexpected line during the server start.
+
+    Args:
+      line: str, the unexpected line of instrumentation output.
+
+    Returns:
+      An errors.ServerStartProtocolError to be raised by the caller.
+    """
+    return errors.ServerStartProtocolError(
+        self._device,
+        self._add_server_start_stdout(
+            'Invalid instrumentation result log received during snippet server'
+            f' start:\n{line}'
+        ),
+    )
+
+  def _add_server_start_stdout(self, error):
+    """Adds the server output discarded so far to a server start error message.
+
+    The discarded output often contains the actual cause of the failure, e.g.
+    the stack trace of a crash.
+
+    Args:
+      error: str, the description of the error.
+
+    Returns:
+      The error message, including debugging tips and the discarded output.
+    """
+    return _SNIPPET_SERVER_START_ERROR_DEBUG_TIP.format(
+        error=error,
+        server_start_stdout='\n'.join(self._server_start_stdout),
+    )
 
   def _run_adb_cmd(self, cmd):
     """Starts a long-running adb subprocess and returns it immediately."""
@@ -432,7 +460,10 @@ class SnippetClientV2(client_base.ClientBase):
       line = self._proc.stdout.readline().decode('utf-8')
       if not line:
         raise errors.ServerStartError(
-            self._device, 'Unexpected EOF when waiting for server to start.'
+            self._device,
+            self._add_server_start_stdout(
+                'Unexpected EOF when waiting for server to start.'
+            ),
         )
 
       # readline() uses an empty string to mark EOF, and a single newline
